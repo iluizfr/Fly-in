@@ -109,14 +109,25 @@ class ConnectionProcessor(Processor):
         word_count = len(value.split())
 
         if word_count == 1:
+            if ":" in value:
+                raise ParserError(
+                    f"line: {line}, '{value}' not valid."
+                )
             a, b = value.split("-")
             connection["connections"] = tuple((a, b))
 
         elif word_count == 2:
-            left, right = value.split(" ")
+            left, right = value.split(" ", 1)
+
+            left = left.strip()
+            right = right.strip()
             a, b = left.split("-")
+
             connection["connections"] = tuple((a, b))
             connection["meta_data"] = right
+
+        else:
+            raise ParserError(f"line: {line}, to many values in '{value}'.")
 
         return connection
 
@@ -183,36 +194,44 @@ class Parser:
         with open(self.file_name, "r") as file:
             empty = file
 
-            # Check if the file is empty
+            # --- Check if the file is empty ---------------------------------
             if not empty.read().strip():
-                raise ParserError(f"Parser: Empty file '{self.file_name}'")
+                raise ParserError(f"Parser: Empty file '{self.file_name}'.")
 
-            # Comeback for the beginning of the line
+            # --- Comeback to the beginning of the line ----------------------
             file.seek(0)
 
             for line in file:
                 line = line.strip()
 
-                # Skip empty lines and comentaries
+                # --- Skip empty lines and comentaries -----------------------
                 if not line or line.startswith("#"):
                     self.ln += 1
                     continue
 
-                # Valid lines have ":"
+                # --- Valid lines have ":" -----------------------------------
                 elif ":" not in line:
                     raise ParserError(
-                        f"line: {self.ln} syntax error, missing ':'.")
+                        f"line: {self.ln}, syntax error, missing ':'.")
+
+                index = line.index(":")
+
+                if index + 1 < len(line) and line[index + 1] == ":":
+                    raise ParserError(
+                        f"line: {self.ln}, syntax error: '::' not valid."
+                    )
+
 
                 key, value = line.split(":", 1)
                 key = key.strip()
                 value = value.strip()
 
-                # Check if the key is valid
+                # --- Check if the key is valid ------------------------------
                 if key not in valid_keys.keys():
                     raise ParserError(
                         f"line: {self.ln}, unknown key '{key}'.")
 
-                # Check repeated key
+                # --- Check repeated key -------------------------------------
                 if key in stack_keys:
                     if key == "hub" or key == "connection":
                         pass
@@ -222,17 +241,17 @@ class Parser:
 
                 stack_keys.append(key)
 
-                # Number of Drones
+                # --- Number of Drones ---------------------------------------
                 if key == "nb_drones":
                     if self.start_hub is not None or len(self.hubs) != 0 \
                         or self.end_hub is not None \
                             or len(self.connections) != 0:
                         raise ParserError(
-                            f"line: {self.ln}, nb_drones not in first line")
+                            f"line: {self.ln}, nb_drones not in first line.")
                     config = valid_keys[key].converter(value, self.ln)
                     self.nb_drones = config
 
-                # Start Hub
+                # --- Start Hub ----------------------------------------------
                 elif key == "start_hub":
                     if self.start_hub is not None:
                         raise ParserError(
@@ -258,7 +277,7 @@ class Parser:
                         stack_names.append(config["name"])
                         stack_coordinate.append(config["coordinate"])
 
-                # Hub
+                # --- Hub ----------------------------------------------------
                 elif key == "hub":
                     config = valid_keys[key].converter(value, self.ln)
 
@@ -279,7 +298,7 @@ class Parser:
                     stack_names.append(config["name"])
                     stack_coordinate.append(config["coordinate"])
 
-                # End Hub
+                # --- End Hub ------------------------------------------------
                 elif key == "end_hub":
                     if self.end_hub is not None:
                         raise ParserError(
@@ -304,7 +323,7 @@ class Parser:
                         stack_names.append(config["name"])
                         stack_coordinate.append(config["coordinate"])
 
-                # Connection
+                # --- Connection ---------------------------------------------
                 elif key == "connection":
                     config = valid_keys[key].converter(value, self.ln)
 
@@ -321,7 +340,7 @@ class Parser:
 
         for key in valid_keys.keys():
             if key not in stack_keys:
-                raise ParserError(f"Parser: Missing key '{key}'")
+                raise ParserError(f"Parser: Missing key '{key}'.")
 
         # Extra security
         self.__check_connections()
@@ -347,16 +366,16 @@ class Parser:
             a, b = c.connection
 
             if a == b:
-                raise ParserError(f"Connection: Wrong connection '{a}-{b}'")
+                raise ParserError(f"Connection: Wrong connection '{a}-{b}'.")
 
             if a not in hubs_names:
-                raise ParserError(f"Connection: {a} not in hubs names")
+                raise ParserError(f"Connection: {a} not in hubs names.")
             if b not in hubs_names:
-                raise ParserError(f"Connection: {b} not in hubs names")
+                raise ParserError(f"Connection: {b} not in hubs names.")
 
             if c.connection in previus_connections \
                     or c.connection in previus_reverse_connections:
-                raise ParserError(f"Duplicated connection: {c.connection}")
+                raise ParserError(f"Duplicated connection: {c.connection}.")
 
             previus_connections.append(tuple((a, b)))
             previus_reverse_connections.append(tuple((b, a)))

@@ -79,7 +79,7 @@ class Hub:
                 raise HubError(
                     f"line: {ln}, wrong format in '{data}', missing '='.")
 
-            key, value = data.split("=")
+            key, value = data.split("=", 1)
 
             if key not in keys:
                 raise HubError(
