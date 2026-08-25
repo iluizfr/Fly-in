@@ -79,7 +79,7 @@ class Menu:
             raise IndexError(f"map nº '{n}' not an option.")
 
         if mapa == "02_the_fractured.txt":
-            self.scale = 20
+            self.scale = 25
 
         print()
 

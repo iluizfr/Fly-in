@@ -25,14 +25,18 @@ class Renderer:
         self.scale = 100
         self.hub_size = 20
         self.drone_size = 8
+        self.full_screen = False
 
         pygame.init()
         info = pygame.display.Info()
 
-        self.width = (info.current_w // 1.5)
-        self.height = (info.current_h // 1.5)
+        self.width = 1280
+        self.height = 720
+        self.screen_size = (self.width, self.height)
 
-        self.screen = pygame.display.set_mode((self.width, self.height))
+        self.screen = pygame.display.set_mode(
+            self.screen_size, pygame.SCALED)
+
         pygame.display.set_caption("Fly-in")
         self.running = True
 
@@ -113,6 +117,23 @@ class Renderer:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+
+            if event.type == pygame.KEYDOWN:
+                # Full screen
+                if event.key == pygame.K_F11:
+
+                    self.full_screen = not self.full_screen
+
+                    if self.full_screen:
+                        self.screen = pygame.display.set_mode(
+                            self.screen_size,
+                            pygame.FULLSCREEN | pygame.SCALED
+                        )
+                    else:
+                        self.screen = pygame.display.set_mode(
+                            self.screen_size,
+                            pygame.SCALED
+                            )
 
     @staticmethod
     def collor(collor: str) -> tuple[int, int, int]:
