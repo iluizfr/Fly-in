@@ -26,9 +26,9 @@ class Renderer:
         self.hub_size = 20
         self.drone_size = 8
         self.full_screen = False
+        self.zoom = 1.0
 
         pygame.init()
-        info = pygame.display.Info()
 
         self.width = 1280
         self.height = 720
@@ -118,6 +118,14 @@ class Renderer:
             if event.type == pygame.QUIT:
                 self.running = False
 
+            if event.type == pygame.MOUSEWHEEL:
+                if event.y > 0:
+                    self.zoom *= 1.1
+                elif event.y < 0:
+                    self.zoom /= 1.1
+
+                self.zoom = max(0.2, min(self.zoom, 5.0))
+
             if event.type == pygame.KEYDOWN:
                 # Full screen
                 if event.key == pygame.K_F11:
@@ -155,33 +163,40 @@ class Renderer:
 
     def pos(self, hub: Hub) -> tuple[int, int]:
         """
-        Calculates the screen position of a hub.
-
-        The hub's original coordinates are scaled and translated so that the
-        complete network is centered within the Pygame window.
+        Calculates the screen position of a hub, applying the current zoom
+        relative to the center of the screen.
         """
         scale = self.scale
+        zoom = self.zoom
 
         min_x = min(
             h.pos[0] for h in self.simulator.class_graph.hub_by_name.values())
+
         max_x = max(
             h.pos[0] for h in self.simulator.class_graph.hub_by_name.values())
 
         min_y = min(
             h.pos[1] for h in self.simulator.class_graph.hub_by_name.values())
+
         max_y = max(
             h.pos[1] for h in self.simulator.class_graph.hub_by_name.values())
 
         width = (max_x - min_x) * scale
         height = (max_y - min_y) * scale
 
-        off_x = (self.screen.get_width() - width) // 2
-        off_y = (self.screen.get_height() - height) // 2
+        off_x = (self.screen.get_width() - width) / 2
+        off_y = (self.screen.get_height() - height) / 2
 
         x = (hub.pos[0] - min_x) * scale + off_x
         y = (hub.pos[1] - min_y) * scale + off_y
 
-        return x, y
+        center_x = self.screen.get_width() / 2
+        center_y = self.screen.get_height() / 2
+
+        x = center_x + (x - center_x) * zoom
+        y = center_y + (y - center_y) * zoom
+
+        return int(x), int(y)
 
     def set_sizes(self, scale: int, hub_size: int, drone_size: int) -> None:
         """

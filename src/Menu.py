@@ -36,10 +36,26 @@ class Menu:
         print("Fly-in")
 
         print("\nChoose difficult:")
-        print("easy\nmedium\nhard\nchallenger")
-        dif = input("\nchoice: ")
+        print("\n0: easy\n1: medium\n2: hard\n3: challenger")
+
+        try:
+            dif = int(input("\nchoice: "))
+        except ValueError:
+            raise ValueError(f"Error: Use a number to choose the difficult.")
+
+        ndif = ""
 
         match dif:
+            case 0:
+                ndif = "easy"
+            case 1:
+                ndif = "medium"
+            case 2:
+                ndif = "hard"
+            case 3:
+                ndif = "challenger"
+
+        match ndif:
             case "easy":
                 self.scale = 120
                 self.drone_size = 13
@@ -58,9 +74,9 @@ class Menu:
                 self.hub_size = 18
 
             case _:
-                raise ValueError(f"'{dif}' not a valid difficult.")
+                raise ValueError(f"'{ndif}' not a valid difficult.")
 
-        filles = os.listdir(f"maps/{dif}")
+        filles = os.listdir(f"maps/{ndif}")
         print("\nChoose the map:")
 
         i = 0
@@ -83,7 +99,7 @@ class Menu:
 
         print()
 
-        return f"maps/{dif}/{mapa}"
+        return f"maps/{ndif}/{mapa}"
 
     def get_info(self) -> tuple[int, int, int]:
         """
