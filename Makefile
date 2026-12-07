@@ -16,24 +16,23 @@ install:
 	$(PIP) install -r requirements.txt
 
 run:
-
-	$(P3_VENV) $(MAIN)
+	$(P3_VENV) $(MAIN) $(ARGS)
 
 debug:
-	$(P3_VENV) -m pdp $(MAIN)
+	$(P3_VENV) -m pdb $(MAIN) $(ARGS)
 
 clean:
 	$(RM) .mypy_cache
 	find . -type d -name "__pycache__" -exec rm -rf {} +
 	find . -type f -name "*.pyc" -delete
-	clear
 
 fclean:
 	$(RM) $(VENV)
-	clear
 
 re:
-	fclean install run
+	$(MAKE) fclean
+	$(MAKE) install
+	$(MAKE) run
 
 lint:
 	$(FLAKE8) . --exclude $(VENV)

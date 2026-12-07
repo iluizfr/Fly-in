@@ -2,7 +2,6 @@ from .Connection import Connection
 from collections import deque
 from .Parser import Parser
 from .Drone import Drone
-from typing import Any
 from .Hub import Hub
 import heapq
 
@@ -74,7 +73,7 @@ class Graph():
         graph: dict[Hub, list[Hub]] = {}
 
         for connection in self.connections:
-            a, b = connection.connection
+            a, b = connection.names
 
             node_a = self.hub_by_name[a]
             node_b = self.hub_by_name[b]
@@ -101,7 +100,7 @@ class Graph():
             self.drones.append(drone)
             drone_id += 1
 
-    def bfs(self, start: Any, end: Any) -> list[Hub]:
+    def bfs(self, start: Hub | None, end: Hub | None) -> list[Hub]:
         """
         Finds a path between two hubs using breadth-first search.
 
@@ -109,6 +108,8 @@ class Graph():
         method returns the sequence of hubs from the starting hub to the
         destination. An empty list is returned when no path can be found.
         """
+        if start is None or end is None or start.is_blocked():
+            return []
         queue = deque([start])
         visited: set[Hub] = {start}
         father: dict[Hub, Hub] = {}
@@ -144,49 +145,54 @@ class Graph():
 
         return path
 
-    def dijkstra(self, start: Hub | None, end: Hub | None) -> list[Hub]:
+    def dijkstra(self, start: Hub | None, end: Hub | None,
+                 excluded: tuple[Hub, Hub] | None = None) -> list[Hub]:
         """
         Finds the lowest-cost path between two hubs using Dijkstra's algorithm.
 
         The path is calculated using the movement cost of each hub while
-        avoiding blocked hubs. Priority hubs receive a reduced movement cost.
+        avoiding blocked hubs. Priority hubs are preferred when movement costs
+        are equal. An optional excluded connection is ignored in both
+        directions to find an alternative route.
         An empty list is returned when the destination cannot be reached.
         """
-        distances = {hub: float("inf") for hub in self.dict_graph}
-        previous: dict[Hub | None, Hub | None] = {}
-        previous = {hub: None for hub in self.dict_graph}
-
-        if start is not None:
-            distances[start] = 0
-            queue = [(0, start.name, start)]
+        if start is None or end is None or start.is_blocked():
+            return []
+        distances = {start: (0, 0)}
+        previous: dict[Hub, Hub | None] = {start: None}
+        queue = [(0, 0, start.name, start)]
 
         while queue:
-            current_distance, _, current = heapq.heappop(queue)
+            current_distance, ordinary, _, current = heapq.heappop(queue)
 
             if current == end:
                 break
 
-            if current_distance > distances[current]:
+            if (current_distance, ordinary) > distances[current]:
                 continue
 
-            for neighbor in self.dict_graph[current]:
-                if neighbor != end and neighbor.is_blocked():
+            for neighbor in self.dict_graph.get(current, []):
+                if (excluded == (current, neighbor)
+                        or excluded == (neighbor, current)):
+                    continue
+                if neighbor.is_blocked():
                     continue
 
                 weight = neighbor.movement_cost()
-                new_distance = current_distance + weight
+                new_distance = (current_distance + weight,
+                                ordinary + int(neighbor.type != "priority"))
 
-                if neighbor.type == "priority":
-                    weight -= 1
-
-                if new_distance < distances[neighbor]:
+                if (neighbor not in distances
+                        or new_distance < distances[neighbor]):
                     distances[neighbor] = new_distance
                     previous[neighbor] = current
                     heapq.heappush(
-                        queue, (new_distance, neighbor.name, neighbor))
+                        queue, (*new_distance, neighbor.name, neighbor))
 
+        if end not in previous:
+            return []
         path = []
-        node = end
+        node: Hub | None = end
 
         while node is not None:
             path.append(node)
@@ -208,6 +214,8 @@ class Graph():
         one exists, or None when the hubs are not directly connected.
         """
         for connection in self.connections:
+            if connection.connection is None:
+                continue
             a, b = connection.connection
 
             if (a == hub_a and b == hub_b) or (a == hub_b and b == hub_a):

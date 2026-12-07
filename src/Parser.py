@@ -1,7 +1,22 @@
 from abc import ABC, abstractmethod
 from .Connection import Connection
-from typing import Any
+from typing import TypedDict
 from .Hub import Hub
+
+
+class HubConfig(TypedDict):
+    """Parsed hub fields."""
+
+    name: str
+    coordinate: tuple[int, int]
+    meta_data: str
+
+
+class ConnectionConfig(TypedDict):
+    """Parsed connection fields."""
+
+    connections: tuple[str, str]
+    meta_data: str
 
 
 class Processor(ABC):
@@ -13,7 +28,9 @@ class Processor(ABC):
     """
 
     @abstractmethod
-    def converter(self, value: str, line: int) -> Any:
+    def converter(
+        self, value: str, line: int
+    ) -> int | HubConfig | ConnectionConfig:
         """
         Converts a string value into the expected data type or structure.
         """
@@ -53,36 +70,32 @@ class HubProcessor(Processor):
     and optional metadata into a dictionary.
     """
 
-    def converter(self, value: str, line: int) -> Any:
+    def converter(self, value: str, line: int) -> HubConfig:
         """
         Parses a hub configuration string into a dictionary.
 
         The resulting dictionary contains the hub name, its coordinates,
         and any additional metadata provided in the configuration.
         """
-        hub: dict[str, Any] = {}
         pre_check: list[str] = value.split()
 
-        try:
-            n = int(pre_check[1])
-            n = n
-        except Exception:
-            raise ParserError(
-                f"line: {line}, ' ' not allowed in names of hub's.")
+        if len(pre_check) < 3:
+            raise ParserError(f"line: {line}, missing hub fields.")
 
         name = pre_check[0]
         x = pre_check[1]
         y = pre_check[2]
-        meta_data: str = ""
-        meta_data += " ".join(pre_check[3:])
+        meta_data: str = " ".join(pre_check[3:])
 
         if "-" in name:
             raise ValueError(
                 f"line: {line}, '-' not allowed in names of hub's.")
-        hub["name"] = name
-        hub["coordinate"] = tuple((int(x), int(y)))
-        hub["meta_data"] = meta_data
-
+        try:
+            coordinate = (int(x), int(y))
+        except ValueError:
+            raise ParserError(f"line: {line}, invalid coordinates.")
+        hub: HubConfig = {"name": name, "coordinate": coordinate,
+                          "meta_data": meta_data}
         return hub
 
 
@@ -94,41 +107,23 @@ class ConnectionProcessor(Processor):
     the connected hubs along with any optional metadata.
     """
 
-    def converter(self, value: str, line: int) -> dict[str, Any]:
+    def converter(self, value: str, line: int) -> ConnectionConfig:
         """
         Parses a connection configuration string into a dictionary.
 
         The connection is represented by the names of the two connected hubs.
         Optional metadata is also included when provided.
         """
-        connection: dict[str, Any] = {}
-
-        if "-" not in value:
-            raise ValueError(f"line: {line}, Missing '-' in connection.")
-
-        word_count = len(value.split())
-
-        if word_count == 1:
-            if ":" in value:
-                raise ParserError(
-                    f"line: {line}, '{value}' not valid."
-                )
-            a, b = value.split("-")
-            connection["connections"] = tuple((a, b))
-
-        elif word_count == 2:
-            left, right = value.split(" ", 1)
-
-            left = left.strip()
-            right = right.strip()
-            a, b = left.split("-")
-
-            connection["connections"] = tuple((a, b))
-            connection["meta_data"] = right
-
-        else:
-            raise ParserError(f"line: {line}, to many values in '{value}'.")
-
+        fields = value.split(maxsplit=1)
+        if not fields or fields[0].count("-") != 1:
+            raise ParserError(f"line: {line}, invalid connection.")
+        a, b = fields[0].split("-")
+        if not a or not b:
+            raise ParserError(f"line: {line}, missing connection hub.")
+        connection: ConnectionConfig = {
+            "connections": (a, b),
+            "meta_data": fields[1] if len(fields) == 2 else ""
+        }
         return connection
 
 
@@ -184,12 +179,13 @@ class Parser:
         """
         stack_keys: list[str] = []
         stack_names: list[str] = []
-        stack_coordinate: list[tuple[int, int]] = []
-        valid_keys: dict[str, Any] = {"nb_drones": NumericProcessor(),
-                                      "start_hub": HubProcessor(),
-                                      "hub": HubProcessor(),
-                                      "end_hub": HubProcessor(),
-                                      "connection": ConnectionProcessor()}
+        valid_keys: dict[str, Processor] = {
+            "nb_drones": NumericProcessor(),
+            "start_hub": HubProcessor(),
+            "hub": HubProcessor(),
+            "end_hub": HubProcessor(),
+            "connection": ConnectionProcessor()
+        }
 
         with open(self.file_name, "r") as file:
             empty = file
@@ -202,7 +198,7 @@ class Parser:
             file.seek(0)
 
             for line in file:
-                line = line.strip()
+                line = line.split("#", 1)[0].strip()
 
                 # --- Skip empty lines and comentaries -----------------------
                 if not line or line.startswith("#"):
@@ -221,7 +217,6 @@ class Parser:
                         f"line: {self.ln}, syntax error: '::' not valid."
                     )
 
-
                 key, value = line.split(":", 1)
                 key = key.strip()
                 value = value.strip()
@@ -239,17 +234,21 @@ class Parser:
                         raise ParserError(
                             f"line: {self.ln}, duplicated key '{key}'.")
 
+                if not stack_keys and key != "nb_drones":
+                    raise ParserError(
+                        f"line: {self.ln}, expected nb_drones first.")
+
                 stack_keys.append(key)
 
                 # --- Number of Drones ---------------------------------------
                 if key == "nb_drones":
-                    if self.start_hub is not None or len(self.hubs) != 0 \
-                        or self.end_hub is not None \
-                            or len(self.connections) != 0:
+                    if (self.start_hub is not None or len(self.hubs) != 0
+                            or self.end_hub is not None
+                            or len(self.connections) != 0):
                         raise ParserError(
                             f"line: {self.ln}, nb_drones not in first line.")
-                    config = valid_keys[key].converter(value, self.ln)
-                    self.nb_drones = config
+                    self.nb_drones = NumericProcessor().converter(
+                        value, self.ln)
 
                 # --- Start Hub ----------------------------------------------
                 elif key == "start_hub":
@@ -257,38 +256,27 @@ class Parser:
                         raise ParserError(
                             f"line: {self.ln}, duplicate start_hub.")
                     else:
-                        config = valid_keys[key].converter(value, self.ln)
+                        config = HubProcessor().converter(value, self.ln)
 
                         if config["name"] in stack_names:
                             raise ParserError(
                                 f"line: {self.ln}, duplicated hub name.")
 
-                        if config["coordinate"] in stack_coordinate:
-                            raise ParserError(
-                                f"line: {self.ln}, duplicated coordinate."
-                            )
-
                         self.start_hub = Hub(
                             config["name"],
                             config["coordinate"],
                             config["meta_data"],
-                            self.ln)
+                            self.ln, unlimited=True)
 
                         stack_names.append(config["name"])
-                        stack_coordinate.append(config["coordinate"])
 
                 # --- Hub ----------------------------------------------------
                 elif key == "hub":
-                    config = valid_keys[key].converter(value, self.ln)
+                    config = HubProcessor().converter(value, self.ln)
 
                     if config["name"] in stack_names:
                         raise ParserError(
                             f"line: {self.ln}, duplicated hub name.")
-
-                    if config["coordinate"] in stack_coordinate:
-                        raise ParserError(
-                            f"line: {self.ln}, duplicated coordinate."
-                        )
 
                     self.hubs.append(Hub(config["name"],
                                          config["coordinate"],
@@ -296,7 +284,6 @@ class Parser:
                                          self.ln))
 
                     stack_names.append(config["name"])
-                    stack_coordinate.append(config["coordinate"])
 
                 # --- End Hub ------------------------------------------------
                 elif key == "end_hub":
@@ -304,43 +291,37 @@ class Parser:
                         raise ParserError(
                             f"line: {self.ln}, duplicate end_hub.")
                     else:
-                        config = valid_keys[key].converter(value, self.ln)
+                        config = HubProcessor().converter(value, self.ln)
 
                         if config["name"] in stack_names:
                             raise ParserError(
                                 f"line: {self.ln}, duplicated end_hub name.")
 
-                        if config["coordinate"] in stack_coordinate:
-                            raise ParserError(
-                                f"line: {self.ln}, duplicated coordinate."
-                            )
-
                         self.end_hub = Hub(config["name"],
                                            config["coordinate"],
                                            config["meta_data"],
-                                           self.ln)
+                                           self.ln, unlimited=True)
 
                         stack_names.append(config["name"])
-                        stack_coordinate.append(config["coordinate"])
 
                 # --- Connection ---------------------------------------------
                 elif key == "connection":
-                    config = valid_keys[key].converter(value, self.ln)
+                    conn_config = ConnectionProcessor().converter(
+                        value, self.ln)
 
-                    if "meta_data" in config:
-                        self.connections.append(
-                            Connection(config["connections"],
-                                       self.ln,
-                                       config["meta_data"]))
-                    else:
-                        self.connections.append(
-                            Connection(config["connections"], self.ln))
+                    a, b = conn_config["connections"]
+                    if a not in stack_names or b not in stack_names:
+                        raise ParserError(
+                            f"line: {self.ln}, undefined hub in connection.")
+                    self.connections.append(
+                        Connection(conn_config["connections"], self.ln,
+                                   conn_config["meta_data"]))
 
                 self.ln += 1
 
-        for key in valid_keys.keys():
+        for key in ("nb_drones", "start_hub", "end_hub"):
             if key not in stack_keys:
-                raise ParserError(f"Parser: Missing key '{key}'.")
+                raise ParserError(f"line: {self.ln}, missing key '{key}'.")
 
         # Extra security
         self.__check_connections()
@@ -363,19 +344,21 @@ class Parser:
             hubs_names.append(self.end_hub.name)
 
         for c in self.connections:
-            a, b = c.connection
+            a, b = c.names
 
             if a == b:
-                raise ParserError(f"Connection: Wrong connection '{a}-{b}'.")
+                raise ParserError(
+                    f"line: {c.line}, wrong connection '{a}-{b}'.")
 
             if a not in hubs_names:
                 raise ParserError(f"Connection: {a} not in hubs names.")
             if b not in hubs_names:
                 raise ParserError(f"Connection: {b} not in hubs names.")
 
-            if c.connection in previus_connections \
-                    or c.connection in previus_reverse_connections:
-                raise ParserError(f"Duplicated connection: {c.connection}.")
+            if c.names in previus_connections \
+                    or c.names in previus_reverse_connections:
+                raise ParserError(
+                    f"line: {c.line}, duplicated connection: {c.names}.")
 
             previus_connections.append(tuple((a, b)))
             previus_reverse_connections.append(tuple((b, a)))

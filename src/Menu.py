@@ -41,7 +41,7 @@ class Menu:
         try:
             dif = int(input("\nchoice: "))
         except ValueError:
-            raise ValueError(f"Error: Use a number to choose the difficult.")
+            raise ValueError("Error: Use a number to choose the difficult.")
 
         ndif = ""
 

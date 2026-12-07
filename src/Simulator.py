@@ -1,4 +1,4 @@
-from src.Connection import Connection
+from .Connection import Connection
 from .Drone import Drone
 from .Graph import Graph
 from .Hub import Hub
@@ -28,6 +28,30 @@ class Simulator:
         self.delivered_drones: list[Drone] = []
         self.graph: dict[Hub, list[Hub]] = graph.dict_graph
         self.current_turn = 0
+        self.movements: list[str] = []
+
+        # Reserve future movements before the simulation starts.
+        self.zone_usage: dict[tuple[Hub, int], int] = {}
+        self.link_usage: dict[tuple[Connection, int], int] = {}
+        self.links: dict[tuple[Hub, Hub], Connection] = {}
+        for connection in graph.connections:
+            if connection.connection is not None:
+                a, b = connection.connection
+                self.links[a, b] = connection
+                self.links[b, a] = connection
+
+        if self.start_hub is None or self.end_hub is None:
+            raise ValueError("Missing start or end hub.")
+        path = graph.dijkstra(self.start_hub, self.end_hub)
+        if not path:
+            raise ValueError("No valid path to the destination.")
+        paths = [path]
+        # Find alternatives by excluding one link of the shortest path.
+        for a, b in zip(path, path[1:]):
+            alternative = graph.dijkstra(self.start_hub, self.end_hub,
+                                         (a, b))
+            if alternative and alternative not in paths:
+                paths.append(alternative)
 
         # initialize drones values and give a start path for all
         for drone in self.drones:
@@ -35,10 +59,55 @@ class Simulator:
             drone.current_connection = None
             drone.destination_hub = None
             drone.just_arrived = False
-            drone.path = self.class_graph.dijkstra(
-                self.start_hub, self.end_hub)
-            if self.start_hub is not None:
-                self.start_hub.drones.append(drone)
+            drone.path = self.assign_path(paths)
+            self.start_hub.drones.append(drone)
+
+    def can_travel(self, path: list[Hub], delay: int) -> bool:
+        """Check every link and arrival on a route with no stops."""
+        turn = delay
+        for hub, target in zip(path, path[1:]):
+            link = self.links[hub, target]
+            if (self.link_usage.get((link, turn + 1), 0)
+                    >= link.max_capacity):
+                return False
+            turn += target.movement_cost()
+            if (not target.unlimited
+                    and self.zone_usage.get((target, turn), 0)
+                    >= target.max_drones):
+                return False
+        return True
+
+    def assign_path(self, paths: list[list[Hub]]) -> list[Hub]:
+        """Choose the route and start delay with the earliest arrival."""
+        best_path: list[Hub] = []
+        best_delay = 0
+        best_arrival = float("inf")
+        best_priority = -1
+        for path in paths:
+            duration = sum(hub.movement_cost() for hub in path[1:])
+            priority = sum(hub.type == "priority" for hub in path[1:])
+            delay = 0
+
+            while not self.can_travel(path, delay):
+                delay += 1
+            arrival = delay + duration
+            if (arrival < best_arrival or
+                    (arrival == best_arrival and priority > best_priority)):
+                best_path = path
+                best_delay = delay
+                best_arrival = arrival
+                best_priority = priority
+
+        turn = best_delay
+        for hub, target in zip(best_path, best_path[1:]):
+            link_key = (self.links[hub, target], turn + 1)
+            self.link_usage[link_key] = self.link_usage.get(link_key, 0) + 1
+            turn += target.movement_cost()
+            if not target.unlimited:
+                zone_key = (target, turn)
+                self.zone_usage[zone_key] = (
+                    self.zone_usage.get(zone_key, 0) + 1)
+        return [best_path[0]] * best_delay + best_path
 
     def __repr__(self) -> str:
         """
@@ -51,19 +120,20 @@ class Simulator:
         Processes one turn of the drone simulation.
 
         The method updates the remaining movement time of drones, completes
-        restricted movements, recalculates routes, and attempts to move each
+        restricted movements, follows reserved routes, and moves each
         active drone toward its destination. Drones that reach the destination
         are removed from the active simulation and stored as delivered drones.
         """
-        printed = False
+        if not self.drones:
+            return
+        self.movements.clear()
 
         for drone in self.drones:
             if drone.remaining_turns > 0:
                 drone.remaining_turns -= 1
 
         for drone in self.drones:
-            if (
-                drone.current_connection is not None
+            if (drone.current_connection is not None
                     and drone.remaining_turns == 0):
 
                 self.finish_restricted_move(drone)
@@ -77,32 +147,36 @@ class Simulator:
                 drone.just_arrived = False
                 continue
 
-            current_hub = drone.current_hub
-            drone.path = self.class_graph.dijkstra(current_hub, self.end_hub)
-
-            if len(drone.path) < 2 and drone.path is not None:
-                self.delivered_drones.append(drone)
-
-                if self.end_hub is not None and drone in self.end_hub.drones:
-                    self.end_hub.drones.remove(drone)
-
-                self.drones.remove(drone)
+            if drone.current_hub is self.end_hub:
                 continue
-
+            if len(drone.path) < 2:
+                raise ValueError("Drone has no route to the destination.")
+            if drone.path[0] == drone.path[1]:
+                drone.path.pop(0)
+                continue
             if self.move_drone(drone):
-                printed = True
+                drone.path.pop(0)
+            else:
+                raise ValueError("Invalid reserved movement.")
+
+        # Remove delivered drones in the turn in which they arrive.
+        for drone in self.drones[:]:
+            if drone.current_hub is self.end_hub:
+                self.delivered_drones.append(drone)
+                drone.finished = True
+                if self.end_hub is not None:
+                    self.end_hub.drones.remove(drone)
+                self.drones.remove(drone)
 
         self.current_turn += 1
-
-        if printed:
-            print()
+        print(" ".join(self.movements))
 
     def move_drone(self, drone: Drone) -> bool:
         """
-        Attempts to move a drone to the next hub in its current path.
+        Attempts to move a drone to the next hub in its reserved path.
 
-        The method checks whether the next connection exists and whether the
-        destination hub and connection have available capacity. Restricted
+        The method checks the reserved connection and applies the move.
+        Zone and link capacities were checked before the simulation. Restricted
         hubs are handled separately because entering them requires multiple
         turns to complete the movement.
         """
@@ -114,10 +188,7 @@ class Simulator:
         if connection is None:
             return False
 
-        if next_hub.type != "restricted":
-            if not next_hub.has_space():
-                return False
-
+        # Zone capacity has already been checked when planning the path.
         if not connection.enter(drone):
             return False
 
@@ -152,10 +223,7 @@ class Simulator:
 
         drone.current_hub = next_hub
 
-        grn = "\033[32m"
-        en = "\033[0m"
-
-        print(f"{grn}{drone.id}-{next_hub.name}{en}", end=" ")
+        self.movements.append(f"{drone.id}-{next_hub.name}")
         return True
 
     def start_restricted_move(self, drone: Drone, current_hub: Hub,
@@ -175,11 +243,8 @@ class Simulator:
         drone.destination_hub = next_hub
         drone.remaining_turns = 1
 
-        bky = "\033[33m"
-        en = "\033[0m"
-
-        print(
-            f"{bky}{drone.id}-{current_hub.name}-{next_hub.name}{en}", end=" ")
+        self.movements.append(
+            f"{drone.id}-{current_hub.name}-{next_hub.name}")
         return True
 
     def finish_restricted_move(self, drone: Drone) -> None:
@@ -199,6 +264,7 @@ class Simulator:
 
         if destination is not None:
             destination.drones.append(drone)
+            self.movements.append(f"{drone.id}-{destination.name}")
 
         drone.current_hub = destination
         drone.current_connection = None

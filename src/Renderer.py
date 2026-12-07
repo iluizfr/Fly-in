@@ -53,6 +53,8 @@ class Renderer:
 
         # Draw the lines between the hubs
         for connection in self.simulator.class_graph.connections:
+            if connection.connection is None:
+                continue
             hub_a, hub_b = connection.connection
 
             x1, y1 = self.pos(hub_a)
@@ -91,8 +93,12 @@ class Renderer:
             pygame.draw.circle(self.screen, color, (x, y), self.hub_size)
 
         # Draw the Drones and writes the drone id
-        for drone in self.simulator.drones:
+        for drone in (self.simulator.drones
+                      + self.simulator.delivered_drones):
             if drone.current_hub is None:
+                continue
+            if (drone.finished and f"{drone.id}-{drone.current_hub.name}"
+                    not in self.simulator.movements):
                 continue
 
             x, y = self.pos(drone.current_hub)
@@ -156,7 +162,10 @@ class Renderer:
         if collor == "rainbow":
             return (23, 34, 98)
 
-        cor = webcolors.name_to_rgb(collor)
+        try:
+            cor = webcolors.name_to_rgb(collor)
+        except ValueError:
+            return (0, 0, 255)
         rgb = (cor.red, cor.green, cor.blue)
 
         return rgb

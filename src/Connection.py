@@ -1,4 +1,5 @@
-from typing import Optional, Any
+from typing import Optional
+from .Hub import Hub
 from .Drone import Drone
 
 
@@ -21,7 +22,7 @@ class Connection:
     available space and to manage drones entering or leaving the connection.
     """
 
-    def __init__(self, connection: tuple[Any, Any], line: int,
+    def __init__(self, connection: tuple[str, str], line: int,
                  meta_data: Optional[str] = None) -> None:
         """
         Initializes a connection between two hubs.
@@ -30,9 +31,10 @@ class Connection:
         processes the optional metadata to determine the connection's
         maximum drone capacity.
         """
-        self.connection: tuple[Any, Any] = connection
+        self.names = connection
+        self.connection: tuple[Hub, Hub] | None = None
         self.line = line
-        self.meta_data: dict[str, Any] = self.__check_meta_data(meta_data)
+        self.meta_data: dict[str, int] = self.__check_meta_data(meta_data)
         self.max_capacity = self.meta_data["max_link_capacity"]
         self.drones: list[Drone] = []
 
@@ -43,7 +45,7 @@ class Connection:
         The representation includes the two hubs connected by this
         connection.
         """
-        a, b = self.connection
+        a, b = self.names
         return f"Connection: {a}, {b}"
 
     def has_space(self) -> bool:
@@ -57,7 +59,7 @@ class Connection:
 
         return bool(has_space)
 
-    def __check_meta_data(self, meta_data: str | None) -> dict[str, Any]:
+    def __check_meta_data(self, meta_data: str | None) -> dict[str, int]:
         """
         Parses and validates the connection metadata.
 
@@ -66,7 +68,7 @@ class Connection:
         connection uses a default capacity of one drone.
         """
         keys = ["max_link_capacity"]
-        new_meta_data: dict[str, Any] = {}
+        new_meta_data: dict[str, int] = {}
 
         new_meta_data["max_link_capacity"] = 1
         ln = self.line
@@ -78,21 +80,29 @@ class Connection:
             raise ConectionError(
                 f"line: {ln}, meta data must start and end with '[]'.")
 
-        meta_data = meta_data.strip("[")
-        meta_data = meta_data.strip("]")
+        meta_data = meta_data[1:-1]
 
         datas = meta_data.split()
 
+        if len(datas) > 1:
+            raise ConectionError(f"line: {ln}, duplicate metadata.")
+
         for data in datas:
-            key, value = data.split("=")
+            key, sep, value = data.partition("=")
+            if not sep or not value:
+                raise ConectionError(f"line: {ln}, invalid metadata.")
 
             if key not in keys:
                 raise ConectionError(
                     f"line: {ln}, unknow key in {meta_data}.")
 
             if key == "max_link_capacity":
-                new_meta_data[key] = int(value)
-                if new_meta_data[key] < 0:
+                try:
+                    new_meta_data[key] = int(value)
+                except ValueError:
+                    raise ConectionError(
+                        f"line: {ln}, invalid link capacity.")
+                if new_meta_data[key] <= 0:
                     raise ConectionError(
                         f"line: {ln}, values for '{key}' must be positive'")
 

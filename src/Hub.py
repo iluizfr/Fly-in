@@ -1,5 +1,13 @@
 from .Drone import Drone
-from typing import Any
+from typing import TypedDict
+
+
+class HubMetadata(TypedDict):
+    """Validated metadata of a hub."""
+
+    zone: str
+    color: str | None
+    max_drones: int
 
 
 class HubError(Exception):
@@ -22,7 +30,7 @@ class Hub:
     """
 
     def __init__(self, name: str, pos: tuple[int, int],
-                 meta_data: str, line: int) -> None:
+                 meta_data: str, line: int, unlimited: bool = False) -> None:
         """
         Initializes a hub with its name, position, and optional metadata.
 
@@ -32,7 +40,8 @@ class Hub:
         self.name: str = name
         self.pos: tuple[int, int] = pos
         self.line: int = line
-        self.meta_data: dict[str, Any] = self.__check_meta_data(meta_data)
+        self.unlimited = unlimited
+        self.meta_data: HubMetadata = self.__check_meta_data(meta_data)
         self.drones: list[Drone] = []
         self.type: str = self.meta_data["zone"]
         self.color: str | None = self.meta_data["color"]
@@ -46,7 +55,7 @@ class Hub:
         """
         return self.name
 
-    def __check_meta_data(self, meta_data: str) -> dict[str, Any]:
+    def __check_meta_data(self, meta_data: str) -> HubMetadata:
         """
         Parses and validates the hub metadata.
 
@@ -56,11 +65,9 @@ class Hub:
         """
         keys = ["color", "max_drones", "zone"]
         valid_zones = ["normal", "blocked", "restricted", "priority"]
-        new_meta_data: dict[str, Any] = {}
-
-        new_meta_data["zone"] = "normal"
-        new_meta_data["color"] = None
-        new_meta_data["max_drones"] = 1
+        new_meta_data: HubMetadata = {
+            "zone": "normal", "color": None, "max_drones": 1
+        }
         ln = self.line
 
         if not meta_data or not meta_data.strip():
@@ -70,10 +77,10 @@ class Hub:
             raise HubError(
                 f"line: {ln}, meta data must start and end with '[]'.")
 
-        meta_data = meta_data.strip("[")
-        meta_data = meta_data.strip("]")
+        meta_data = meta_data[1:-1]
         datas = meta_data.split()
 
+        seen: set[str] = set()
         for data in datas:
             if "=" not in data:
                 raise HubError(
@@ -81,26 +88,34 @@ class Hub:
 
             key, value = data.split("=", 1)
 
-            if key not in keys:
+            if (key not in keys or key in seen or not value
+                    or any(c in value for c in "[]=")):
                 raise HubError(
                     f"line: {ln}, wrong key '{key}' in meta data.")
 
+            seen.add(key)
+
             if key == "max_drones":
+                if self.unlimited:
+                    continue
                 try:
-                    new_meta_data[key] = int(value)
+                    new_meta_data["max_drones"] = int(value)
                 except ValueError:
                     raise HubError(
                         f"line: {ln}, '{value}' not valid for '{key}'.")
 
-                if new_meta_data[key] < 0:
+                if new_meta_data["max_drones"] <= 0:
                     raise HubError(
-                        f"line: {ln}, no negative values for '{key}'.")
+                        f"line: {ln}, '{key}' must be positive.")
 
             elif key == "color" or key == "zone":
                 if key == "zone" and value not in valid_zones:
                     raise HubError(f"line: {ln}, unknow zone type '{value}'.")
 
-                new_meta_data[key] = value.strip()
+                if key == "color":
+                    new_meta_data["color"] = value.strip()
+                else:
+                    new_meta_data["zone"] = value.strip()
 
         return new_meta_data
 
@@ -131,4 +146,4 @@ class Hub:
         Returns True when the current number of drones is below the hub's
         maximum capacity, and False when the hub is full.
         """
-        return len(self.drones) < self.max_drones
+        return self.unlimited or len(self.drones) < self.max_drones
